@@ -7,7 +7,11 @@ defmodule AshAi.Mcp do
   Model Context Protocol (MCP) implementation for Ash Framework.
 
   This module implements a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server
-  that integrates with Ash Framework, following the MCP [Streamable HTTP Transport](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#streamable-http) specification.
+  that integrates with Ash Framework, following the MCP [Streamable HTTP Transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http) specification.
+
+  The server defaults to advertising protocol version `"2025-11-25"` and will
+  negotiate older versions (`"2025-03-26"`, `"2024-11-05"`) when a client sends
+  an older `params.protocolVersion` in its `initialize` request.
 
   ## Overview
 

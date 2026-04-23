@@ -13,6 +13,29 @@ defmodule AshAi.Mcp.Server do
 
   alias AshAi.Tool
 
+  @typedoc """
+  Protocol version that this server is willing to advertise / honour. Listed in
+  preferred-newest-first order; the leftmost is the default.
+  """
+  @type protocol_version :: String.t()
+
+  @latest_protocol_version "2025-11-25"
+  @supported_protocol_versions ["2025-11-25", "2025-03-26", "2024-11-05"]
+
+  @doc """
+  Latest MCP protocol version this server defaults to advertising.
+  """
+  @spec latest_protocol_version() :: protocol_version
+  def latest_protocol_version, do: @latest_protocol_version
+
+  @doc """
+  All MCP protocol versions this server is able to speak. Used by the
+  `initialize` negotiation flow to downgrade gracefully when a client requests
+  an older version.
+  """
+  @spec supported_protocol_versions() :: [protocol_version]
+  def supported_protocol_versions, do: @supported_protocol_versions
+
   @doc """
   Process an HTTP POST request containing JSON-RPC messages
   """
@@ -34,29 +57,48 @@ defmodule AshAi.Mcp.Server do
       |> Keyword.merge(opts)
 
     case process_request(body, session_id, opts) do
-      {:initialize_response, response, new_session_id} ->
-        # Return the initialize response with a session ID header
+      {:initialize_response, response, new_session_id, negotiated_version} ->
+        # Return the initialize response with a session ID header and
+        # the negotiated protocol version echoed via `MCP-Protocol-Version`.
+        # Per the 2025-11-25 spec, clients MUST send this header on subsequent
+        # requests; advertising it on the response makes that contract explicit.
         conn
         |> Plug.Conn.put_resp_header("content-type", "application/json")
         |> Plug.Conn.put_resp_header("mcp-session-id", new_session_id)
+        |> Plug.Conn.put_resp_header("mcp-protocol-version", negotiated_version)
         |> Plug.Conn.send_resp(200, response)
 
       {:json_response, response, _session_id} ->
-        # Regular JSON response
+        # Regular JSON response. Echo the negotiated protocol version when the
+        # client sends one so middleboxes / clients can verify they're talking
+        # to the right protocol.
         conn
         |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> maybe_echo_protocol_version()
         |> Plug.Conn.send_resp(200, response)
 
       {:batch_response, response, _session_id} ->
         # Batch response
         conn
         |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> maybe_echo_protocol_version()
         |> Plug.Conn.send_resp(200, response)
 
       {:no_response, _, _} ->
         # For notifications or other messages that don't require a response
         conn
         |> Plug.Conn.send_resp(202, "")
+    end
+  end
+
+  # Echo the `MCP-Protocol-Version` header back to the client when we received
+  # one. This is required by the 2025-11-25 Streamable HTTP transport spec so
+  # that intermediaries / clients can verify protocol congruence on every
+  # response, not just the InitializeResult.
+  defp maybe_echo_protocol_version(conn) do
+    case Plug.Conn.get_req_header(conn, "mcp-protocol-version") do
+      [version | _] -> Plug.Conn.put_resp_header(conn, "mcp-protocol-version", version)
+      _ -> conn
     end
   end
 
@@ -193,11 +235,19 @@ defmodule AshAi.Mcp.Server do
   """
   def process_message(message, session_id, opts) do
     case message do
-      %{"method" => "initialize", "id" => id, "params" => _params} ->
+      %{"method" => "initialize", "id" => id, "params" => params} ->
         # Handle initialize request
         new_session_id = session_id || Ash.UUIDv7.generate()
 
-        protocol_version_statement = opts[:protocol_version_statement] || "2025-03-26"
+        # The server's preferred ceiling. Operators can override at mount time
+        # (e.g. to pin to "2024-11-05" for compatibility with older proxies).
+        server_preferred_version =
+          opts[:protocol_version_statement] || @latest_protocol_version
+
+        client_requested_version = params && params["protocolVersion"]
+
+        protocol_version_statement =
+          negotiate_protocol_version(client_requested_version, server_preferred_version)
 
         capabilities =
           opts
@@ -218,7 +268,8 @@ defmodule AshAi.Mcp.Server do
           }
         }
 
-        {:initialize_response, Jason.encode!(response), new_session_id}
+        {:initialize_response, Jason.encode!(response), new_session_id,
+         protocol_version_statement}
 
       %{"method" => "shutdown", "id" => id, "params" => _params} ->
         # Return success
@@ -437,6 +488,44 @@ defmodule AshAi.Mcp.Server do
          session_id}
     end
   end
+
+  # Negotiate the MCP protocol version to advertise in the InitializeResult.
+  #
+  # Per the 2025-11-25 lifecycle spec, the server SHOULD respond with the
+  # client-requested version if it can speak it; otherwise, it SHOULD respond
+  # with its own preferred version and let the client decide whether to
+  # disconnect.
+  #
+  # We treat the operator-supplied `:protocol_version_statement` as the server
+  # ceiling. If the client requests a version we know about (and it isn't
+  # newer than our ceiling), we honour the client's request — this is what
+  # enables a default `2025-11-25` server to keep serving Claude Desktop /
+  # tidewave's mcp_proxy_rust on `2024-11-05` cleanly.
+  defp negotiate_protocol_version(nil, server_preferred), do: server_preferred
+
+  defp negotiate_protocol_version(client_requested, server_preferred)
+       when is_binary(client_requested) do
+    cond do
+      client_requested == server_preferred ->
+        client_requested
+
+      client_requested in @supported_protocol_versions and
+          version_lte?(client_requested, server_preferred) ->
+        client_requested
+
+      true ->
+        # Either an unknown version or one newer than what we ceiling at.
+        # Fall back to our preferred version; spec says client may then
+        # disconnect if it can't accept it.
+        server_preferred
+    end
+  end
+
+  defp negotiate_protocol_version(_other, server_preferred), do: server_preferred
+
+  # Date-style protocol versions ("YYYY-MM-DD") sort lexicographically the
+  # same as chronologically, so a plain string compare is sufficient.
+  defp version_lte?(a, b) when is_binary(a) and is_binary(b), do: a <= b
 
   # tools always enabled
   defp capabilities([]), do: %{"tools" => %{"listChanged" => false}}

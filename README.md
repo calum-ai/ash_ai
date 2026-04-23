@@ -60,7 +60,9 @@ mcp server will be available under `http://localhost:4000/ash_ai/mcp`.
     socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
 
     plug AshAi.Mcp.Dev,
-      # see the note below on protocol versions below
+      # The server defaults to "2025-11-25" and negotiates down automatically.
+      # Pin "2024-11-05" only if your editor/proxy is known to be stuck on
+      # the older transport (see the note below on protocol versions).
       protocol_version_statement: "2024-11-05",
       otp_app: :your_app
 ```
@@ -71,9 +73,9 @@ We are still experimenting to see what tools (if any) are useful while developin
 
 AshAi provides a pre-built MCP server that can be used to expose your tool definitions to an MCP client (typically some kind of IDE, or Claude Desktop for example).
 
-The protocol version we implement is 2025-03-26. As of this writing, many tools have not yet been updated to support this version. You will generally need to use some kind of proxy until tools have been updated accordingly. We suggest this one, provided by tidewave. https://github.com/tidewave-ai/mcp_proxy_rust#installation
+The protocol version we default to is `2025-11-25`. The server also speaks `2025-03-26` and `2024-11-05`, and will negotiate down automatically when a client's `initialize` request specifies an older `protocolVersion`. As of this writing, many tools have not yet been updated to the latest spec. You will generally need to use some kind of proxy (or pin the older version explicitly via `protocol_version_statement:`) until those tools catch up. We suggest [tidewave's mcp_proxy_rust](https://github.com/tidewave-ai/mcp_proxy_rust#installation) for clients still on `2024-11-05`.
 
-However, as of the writing of this guide, it requires setting a previous protocol version as noted above.
+If your client / proxy is known to only speak an older version, set `protocol_version_statement: "2024-11-05"` (or `"2025-03-26"`) at the mount point as shown in the dev-server example above.
 
 #### Roadmap
 

@@ -94,7 +94,13 @@ if Code.ensure_loaded?(Igniter) do
               # :tool1,
               # :tool2,
             ],
-            # For many tools, you will need to set the `protocol_version_statement` to the older version.
+            # The server now defaults to "2025-11-25" and will negotiate down
+            # to "2025-03-26" or "2024-11-05" automatically when the client
+            # requests an older version. The pin below is the conservative
+            # fallback for deployments whose proxies/tooling are still on the
+            # 2024-11-05 transport (notably tidewave/mcp_proxy_rust). Remove
+            # this line — or set it to "2025-11-25" explicitly — once your
+            # toolchain has been updated.
             protocol_version_statement: "2024-11-05",
             otp_app: :#{otp_app}
           """,
@@ -114,7 +120,12 @@ if Code.ensure_loaded?(Igniter) do
              zipper,
              """
              plug AshAi.Mcp.Dev,
-               # For many tools, you will need to set the `protocol_version_statement` to the older version.
+               # The server now defaults to "2025-11-25" and will negotiate
+               # down to "2025-03-26" or "2024-11-05" automatically when the
+               # client requests an older version. The pin below is the
+               # conservative dev-time fallback for editors / proxies still on
+               # the 2024-11-05 transport. Remove or update once your tooling
+               # has been refreshed.
                protocol_version_statement: "2024-11-05",
                otp_app: :#{otp_app},
                path: "/ash_ai/mcp"
